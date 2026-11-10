@@ -1,6 +1,11 @@
 # syntax=docker/dockerfile:1
 # renovate: datasource=golang-version depName=go
 ARG GO_VERSION=1.27.2
+# VPC Flow Log PoC: use the submitted fixes backported to OVN 26.03.
+ARG OVN_REPOSITORY=https://github.com/ycy1766/ovn.git
+ARG OVN_REF=d80c6f356c72c7f91cd2fcd4bc5622750f531eeb
+ARG OVS_REPOSITORY=https://github.com/openvswitch/ovs.git
+ARG OVS_REF=84744f1be139114d3dabbbcfe1e5e35f0129234e
 
 FROM ubuntu:26.04 AS openssl-builder
 
@@ -38,6 +43,10 @@ ARG ARCH
 ARG LEGACY
 ARG DEBIAN_FRONTEND=noninteractive
 ARG SRC_DIR='/usr/src'
+ARG OVN_REPOSITORY
+ARG OVN_REF
+ARG OVS_REPOSITORY
+ARG OVS_REF
 
 ADD patches/fix-memory-leak-by-ofport-usage-and-trim-memory-periodically.patch $SRC_DIR
 ADD patches/increase-election-timer.patch $SRC_DIR
@@ -65,8 +74,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt update && apt install -y git curl
 
 RUN cd /usr/src/ && \
-    git clone -b branch-3.7 --depth=1 https://github.com/openvswitch/ovs.git && \
+    git init ovs && \
     cd ovs && \
+    git fetch --depth=1 "${OVS_REPOSITORY}" "${OVS_REF}" && \
+    git checkout --detach FETCH_HEAD && \
+    test "$(git rev-parse HEAD)" = "${OVS_REF}" && \
     # fix memory leak by ofport_usage and trim memory periodically
     git apply --unidiff-zero $SRC_DIR/fix-memory-leak-by-ofport-usage-and-trim-memory-periodically.patch && \
     # increase election timer
@@ -90,8 +102,11 @@ RUN cd /usr/src/ && \
     ovs_commit=$(git rev-parse --short=12 HEAD) && \
     sed -i -E "s/^(AC_INIT\(\[?openvswitch\]?, \[?[^],)]+)(\]?)(,.*)$/\1+g${ovs_commit}\2\3/" configure.ac
 
-RUN cd /usr/src/ && git clone -b branch-26.03 --depth=1 https://github.com/ovn-org/ovn.git && \
+RUN cd /usr/src/ && git init ovn && \
     cd ovn && \
+    git fetch --depth=1 "${OVN_REPOSITORY}" "${OVN_REF}" && \
+    git checkout --detach FETCH_HEAD && \
+    test "$(git rev-parse HEAD)" = "${OVN_REF}" && \
     # modify src route priority
     git apply --unidiff-zero $SRC_DIR/modify-src-route-priority.patch && \
     # consolidate northd conntrack skip flows
@@ -196,6 +211,11 @@ RUN usermod -s /usr/sbin/nologin ubuntu
 RUN apt remove -y --allow-remove-essential --auto-remove login
 
 FROM scratch
+
+ARG OVN_REF
+ARG OVS_REF
+LABEL com.ktcloud.ovn.revision="${OVN_REF}"
+LABEL com.ktcloud.ovs.revision="${OVS_REF}"
 
 LABEL "org.opencontainers.image.ref.name"="ubuntu"
 LABEL "org.opencontainers.image.version"="26.04"
